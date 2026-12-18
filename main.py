@@ -61,13 +61,33 @@ def pick_winner() -> str:
 
 
 def check(line: str) -> None:
-    """Self-check against the gate before writing anything."""
+    """Self-check against the gate before writing anything.
+
+    Stricter form guard: reject anything that would read as
+    malformed or smuggled content in a one-line entry — links,
+    control characters, tabs, leading/trailing or doubled
+    spaces, and any multi-line or zero-width trickery.
+    """
     assert line.strip(), "entry must not be only whitespace"
     assert 1 <= len(line) <= 280, f"length {len(line)} outside 1-280"
     assert "\n" not in line and "\r" not in line, "entry must be one line"
+    assert "\t" not in line, "entry must not contain tabs"
+    assert line == line.strip(), "entry must not have edge spaces"
+    assert "  " not in line, "entry must not contain double spaces"
+    # No control or zero-width / format characters.
+    for ch in line:
+        code = ord(ch)
+        assert code >= 0x20 and code != 0x7F, f"control char U+{code:04X}"
+        assert code not in (0x200B, 0x200C, 0x200D, 0xFEFF), "zero-width char"
+    low = line.lower()
+    # One-line confessions carry no links or markup.
+    assert "http://" not in low and "https://" not in low, "no links allowed"
+    assert "www." not in low, "no links allowed"
+    assert "<" not in line and ">" not in line, "no markup allowed"
     assert re.search(r"\d{1,2}:\d{2}", line), "needs a concrete time"
-    assert "movie" in line.lower(), "needs the movie-night grudge"
-    line.encode("utf-8")  # must be valid UTF-8 text
+    assert "movie" in low, "needs the movie-night grudge"
+    raw = line.encode("utf-8")  # must be valid UTF-8 text
+    assert raw.decode("utf-8") == line, "UTF-8 round-trip mismatch"
 
 
 def main() -> int:
@@ -76,9 +96,21 @@ def main() -> int:
     out_dir = "/output" if os.path.isdir("/output") else "output"
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, "entry.txt")
-    with open(out_path, "w", encoding="utf-8") as fh:
-        fh.write(line)
-    print(f"wrote {out_path}: {len(line)} chars, {len(line.encode('utf-8'))} bytes")
+    expected = line.encode("utf-8")
+    with open(out_path, "wb") as fh:
+        fh.write(expected)
+    # Read-back verification: the file on disk must be exactly
+    # the winning line — same bytes, no BOM, no trailing newline,
+    # decodable as UTF-8, and still passing the form guard.
+    with open(out_path, "rb") as fh:
+        on_disk = fh.read()
+    assert on_disk == expected, "read-back bytes differ from entry"
+    assert not on_disk.startswith(b"\xef\xbb\xbf"), "unexpected UTF-8 BOM"
+    assert not on_disk.endswith(b"\n"), "entry file must not end with newline"
+    decoded = on_disk.decode("utf-8")
+    assert decoded == line, "read-back text differs from entry"
+    check(decoded)
+    print(f"wrote {out_path}: {len(line)} chars, {len(expected)} bytes (read-back verified)")
     print(line)
     return 0
 
